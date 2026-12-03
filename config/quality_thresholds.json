@@ -1,0 +1,16 @@
+{
+  "description": "Quality thresholds agreed before interpreting results. severity=fail stops the run (curated output is not published); severity=warn is reported but the run continues.",
+  "checks": {
+    "curated_complaint_id_unique": {"severity": "fail", "rule": "No duplicate complaint_id in curated output"},
+    "curated_complaint_id_present": {"severity": "fail", "rule": "Every curated record has a numeric complaint_id"},
+    "curated_date_received_valid": {"severity": "fail", "rule": "Every curated record has a valid date_received"},
+    "reconciliation_balanced": {"severity": "fail", "rule": "input = filtered_out + rejected + duplicates_removed + curated"},
+    "rejected_rate_max": {"severity": "warn", "max_ratio": 0.01, "rule": "Rejected records <= 1% of in-scope records"},
+    "zip_code_missing_max": {"severity": "warn", "max_ratio": 0.10, "rule": "Missing ZIP code <= 10%"},
+    "state_missing_max": {"severity": "warn", "max_ratio": 0.05, "rule": "Missing state <= 5%"},
+    "state_invalid_max": {"severity": "warn", "max_ratio": 0.01, "rule": "Invalid state code <= 1%"},
+    "timely_invalid_max": {"severity": "warn", "max_ratio": 0.02, "rule": "Timely flag missing/invalid <= 2%"},
+    "negative_interval_max": {"severity": "warn", "max_ratio": 0.001, "rule": "Negative receipt-to-referral intervals <= 0.1%"},
+    "freshness_max_days": {"severity": "warn", "max_days": 45, "rule": "Latest date_received within 45 days of run date (CFPB publishes with a delay of up to ~15 days)"}
+  }
+}
