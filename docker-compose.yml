@@ -1,0 +1,70 @@
+name: cfpb-mortgage-platform
+
+x-app: &app
+  build: .
+  image: cfpb-mortgage-platform:latest
+  env_file: .env
+  volumes:
+    - .:/app
+    - work-data:/data/work
+  depends_on:
+    minio:
+      condition: service_healthy
+    mongodb:
+      condition: service_healthy
+
+services:
+  minio:
+    # minio/minio is no longer on Docker Hub; MinIO publishes on quay.io.
+    # After the first pull, pin the exact tag/digest used (see README > Troubleshooting).
+    image: quay.io/minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    ports:
+      - "9000:9000"   # S3 API
+      - "9001:9001"   # web console
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  mongodb:
+    image: mongo:7.0
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # One-off commands: docker compose run --rm pipeline python -m <module> ...
+  pipeline:
+    <<: *app
+    profiles: ["tools"]
+    command: ["python", "-m", "ingestion.run_pipeline", "--help"]
+
+  # Scheduled incremental collection + processing + serving refresh
+  scheduler:
+    <<: *app
+    command: ["python", "-m", "ingestion.scheduler"]
+    restart: unless-stopped
+
+  dashboard:
+    <<: *app
+    command: ["streamlit", "run", "dashboard/app.py", "--server.port=8501", "--server.address=0.0.0.0"]
+    ports:
+      - "8501:8501"
+    restart: unless-stopped
+
+volumes:
+  minio-data:
+  mongo-data:
+  work-data:
