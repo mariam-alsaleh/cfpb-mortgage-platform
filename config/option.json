@@ -1,0 +1,42 @@
+{
+  "option_number": 3,
+  "option_name": "Mortgages",
+  "description": "Option 3 - Mortgages: mix of issues, long-term trends, patterns by state and response timeliness.",
+  "filters": {
+    "products": ["Mortgage"],
+    "sub_products": null,
+    "issues": null,
+    "note": "Only the CFPB product 'Mortgage' is in scope. Debt collection records with sub-product 'Mortgage debt' are a different domain and are excluded."
+  },
+  "sub_product_groups": {
+    "Conventional home mortgage": "Conventional",
+    "Conventional fixed mortgage": "Conventional",
+    "Conventional adjustable mortgage (ARM)": "Conventional",
+    "FHA mortgage": "FHA",
+    "VA mortgage": "VA",
+    "USDA mortgage": "USDA",
+    "Home equity loan or line of credit (HELOC)": "Home equity / HELOC",
+    "Home equity loan or line of credit": "Home equity / HELOC",
+    "Second mortgage": "Home equity / HELOC",
+    "Reverse mortgage": "Reverse mortgage",
+    "Manufactured home loan": "Manufactured home",
+    "Other type of mortgage": "Other / unspecified",
+    "Other mortgage": "Other / unspecified"
+  },
+  "issue_groups": {
+    "Trouble during payment process": "Payment process and servicing",
+    "Loan servicing, payments, escrow account": "Payment process and servicing",
+    "Struggling to pay mortgage": "Struggling to pay / loss mitigation",
+    "Loan modification,collection,foreclosure": "Struggling to pay / loss mitigation",
+    "Applying for a mortgage or refinancing an existing mortgage": "Applying or refinancing",
+    "Application, originator, mortgage broker": "Applying or refinancing",
+    "Credit decision / Underwriting": "Applying or refinancing",
+    "Closing on a mortgage": "Closing",
+    "Settlement process and costs": "Closing",
+    "Incorrect information on your report": "Credit reporting related",
+    "Problem with a credit reporting company's investigation into an existing problem": "Credit reporting related",
+    "Improper use of your report": "Credit reporting related",
+    "Other": "Other"
+  },
+  "mapping_notes": "Group labels are analytical categories added by the team to compare the pre-2017 and post-2017 CFPB issue/sub-product taxonomies. Original CFPB labels are always preserved in the curated records (product, sub_product, issue, sub_issue). Unmapped labels keep their original value as the group."
+}
