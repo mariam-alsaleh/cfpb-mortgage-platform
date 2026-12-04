@@ -7,7 +7,8 @@ from datetime import date
 import pytest
 import requests
 
-from ingestion.api_collector import HWM_KEY, CfpbApiClient, Collector, CollectorError, build_params, split_windows
+from ingestion.api_collector import (HWM_KEY, CfpbApiClient, Collector, CollectorError, build_params,
+                                     cursor_from, split_windows)
 from tests.fixtures.generate_fixtures import api_response, build_api_records
 
 
@@ -18,11 +19,17 @@ class FakeResponse:
 
 
 class FakeSession:
-    """Serves records for the requested window with size/frm paging; can inject failures."""
+    """Behaves like the live API: sorted results, paging with search_after (as the real API does).
 
-    def __init__(self, records, failures=None):
-        self.records = records
+    ignore_frm=True reproduces the real API, which ignores `frm` on its own and keeps returning
+    the first page. ignore_cursor=True simulates an API that ignores search_after too.
+    """
+
+    def __init__(self, records, failures=None, ignore_frm=True, ignore_cursor=False):
+        self.records = sorted(records, key=lambda r: (r["Date received"], r["Complaint ID"]))
         self.failures = list(failures or [])
+        self.ignore_frm = ignore_frm
+        self.ignore_cursor = ignore_cursor
         self.calls = []
 
     def get(self, url, params, timeout):
@@ -34,8 +41,15 @@ class FakeSession:
             return FakeResponse({}, status=failure)
         lo, hi = params["date_received_min"], params["date_received_max"]
         matching = [r for r in self.records if lo <= r["Date received"] <= hi]
-        page = matching[params["frm"]: params["frm"] + params["size"]]
-        return FakeResponse(api_response(page, total=len(matching)))
+        total = len(matching)
+        cursor = params.get("search_after")
+        if cursor and not self.ignore_cursor:
+            last_id = cursor.split("_", 1)[1]
+            idx = next(i for i, r in enumerate(matching) if r["Complaint ID"] == last_id)
+            matching = matching[idx + 1:]
+        elif not self.ignore_frm:
+            matching = matching[params["frm"]:]
+        return FakeResponse(api_response(matching[: params["size"]], total=total))
 
 
 def make_collector(store, settings, session):
@@ -43,10 +57,17 @@ def make_collector(store, settings, session):
 
 
 def test_build_params_known_window():
-    p = build_params(["Mortgage"], date(2026, 11, 1), date(2026, 11, 7), 100, 200)
+    p = build_params(["Mortgage"], date(2026, 11, 1), date(2026, 11, 7), 100, 200, "1735694722000_11335134")
     assert p["date_received_min"] == "2026-11-01" and p["date_received_max"] == "2026-11-07"
     assert p["size"] == 100 and p["frm"] == 200 and p["product"] == ["Mortgage"]
+    assert p["search_after"] == "1735694722000_11335134"
     assert "format" not in p  # the live API returns 404 for format=json
+    assert "search_after" not in build_params(["Mortgage"], date(2026, 11, 1), date(2026, 11, 7), 100, 0)
+
+
+def test_cursor_is_built_from_last_hit_sort_values():
+    assert cursor_from({"sort": [1735694722000, "11335134"]}) == "1735694722000_11335134"
+    assert cursor_from({}) is None
 
 
 def test_split_windows_inclusive_and_bounded():
@@ -125,3 +146,24 @@ def test_window_larger_than_result_limit_is_split(store, settings, monkeypatch):
     assert log["status"] == "success"
     assert any(w["status"] == "split" for w in log["windows"])
     assert log["record_count"] == 12
+
+
+def test_pagination_uses_search_after_because_frm_alone_is_ignored(store, settings):
+    """Regression test: the live API ignored `frm` and returned page 1 repeatedly (61,751 fetched,
+    only 9,951 unique). Paging with search_after must return every record exactly once."""
+    records = build_api_records(n=47, end=date(2026, 11, 7))
+    session = FakeSession(records, ignore_frm=True)
+    log = make_collector(store, settings, session).run(date(2026, 10, 20), date(2026, 11, 7))
+    assert log["status"] == "success"
+    assert log["record_count"] == 47
+    assert all("search_after" in c for c in session.calls if c["frm"] > 0)
+
+
+def test_incomplete_window_fails_and_keeps_hwm(store, settings):
+    store.put_json(HWM_KEY, {"high_water_mark": "2026-10-19"})
+    records = build_api_records(n=25, end=date(2026, 11, 7))
+    session = FakeSession(records, ignore_frm=True, ignore_cursor=True)  # API returns page 1 forever
+    log = make_collector(store, settings, session).run(date(2026, 10, 20), date(2026, 11, 7))
+    assert log["status"] == "failed"
+    assert "unique records" in log["error"]
+    assert store.get_json(HWM_KEY)["high_water_mark"] == "2026-10-19"

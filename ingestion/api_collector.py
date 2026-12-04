@@ -3,9 +3,12 @@
 Design (see docs/ingestion.md):
   * Date field: `date_received`. Requests use bounded windows
     [date_received_min, date_received_max] (both inclusive), API_WINDOW_DAYS long.
-  * Pagination: `size` + `frm` offsets, sorted by `created_date_asc`. The API is
-    backed by Elasticsearch, which refuses offsets beyond 10,000 results, so a
-    window whose total exceeds API_MAX_RESULT_WINDOW is split in half recursively.
+  * Pagination: sorted by `created_date_asc`; each next page is requested with
+    `search_after=<sort value>_<complaint id>` of the previous page's last hit
+    (the live API does not page with `frm` alone: it kept returning the first
+    page). Records are counted by unique Complaint ID; a window that ends with
+    fewer unique records than the API reports fails the run. A window whose
+    total exceeds API_MAX_RESULT_WINDOW is split in half recursively.
   * Every response body is stored in raw storage *before* it is parsed.
   * Timeouts, connection errors, HTTP 429 and 5xx are retried with exponential
     backoff up to API_MAX_RETRIES; other HTTP errors fail immediately.
@@ -96,8 +99,9 @@ class CfpbApiClient:
                 self.sleep(wait)
 
 
-def build_params(products: list[str], start: date, end: date, size: int, frm: int) -> dict:
-    return {
+def build_params(products: list[str], start: date, end: date, size: int, frm: int,
+                 search_after: str | None = None) -> dict:
+    params = {
         "product": products,
         "date_received_min": start.isoformat(),
         "date_received_max": end.isoformat(),
@@ -106,6 +110,17 @@ def build_params(products: list[str], start: date, end: date, size: int, frm: in
         "sort": "created_date_asc",
         "no_aggs": "true",
     }
+    if search_after:
+        params["search_after"] = search_after
+    return params
+
+
+def cursor_from(hit: dict) -> str | None:
+    """The API pages with Elasticsearch search_after: '<sort value>_<complaint id>' of the last hit."""
+    sort = hit.get("sort")
+    if not sort:
+        return None
+    return "_".join(str(v) for v in sort)
 
 
 def split_windows(start: date, end: date, days: int) -> list[tuple[date, date]]:
@@ -148,9 +163,11 @@ class Collector:
         """Collect one window; returns the list of (possibly split) window results."""
         start, end = date.fromisoformat(w.start), date.fromisoformat(w.end)
         size = self.settings.api_page_size
-        frm, page = 0, 0
+        frm, page, search_after = 0, 0, None
+        seen: set[str] = set()
+        max_pages = self.settings.api_max_result_window // size + 5
         while True:
-            params = build_params(self.products, start, end, size, frm)
+            params = build_params(self.products, start, end, size, frm, search_after)
             result = self.client.fetch(params)
             w.retries += result.retries
             key = f"{prefix}/window={w.start}_{w.end}/response_{page:04d}.json"
@@ -172,15 +189,27 @@ class Collector:
                 w.status = "split"
                 return [w] + self._collect_window(run_id, prefix, left) + self._collect_window(run_id, prefix, right)
             w.pages += 1
-            w.records += len(hits)
-            frm += len(hits)
-            if not hits or frm >= total:
+            page_ids = [str(h.get("_id") or h.get("_source", {}).get("complaint_id")) for h in hits]
+            new_ids = [i for i in page_ids if i not in seen]
+            seen.update(new_ids)
+            w.records += len(new_ids)
+            if not hits or len(seen) >= total:
                 break
+            if not new_ids:
+                log.warning("Window %s-%s: page %s returned no new records; stopping", w.start, w.end, page)
+                break
+            if page >= max_pages:
+                log.warning("Window %s-%s: stopped at the page limit (%s)", w.start, w.end, max_pages)
+                break
+            frm += len(hits)
+            search_after = cursor_from(hits[-1])
             page += 1
         w.status = "success" if w.records else "success_empty"
-        if w.records != w.total_reported:
-            log.warning("Window %s-%s: fetched %s records but API reported %s", w.start, w.end,
-                        w.records, w.total_reported)
+        if w.records < (w.total_reported or 0):
+            # never treat a partial window as collected: the run fails and the high-water mark stays put
+            w.status = "incomplete"
+            raise CollectorError(f"Window {w.start}..{w.end}: collected {w.records} unique records "
+                                 f"but the API reported {w.total_reported}")
         return [w]
 
     def run(self, start: date | None = None, end: date | None = None) -> dict:

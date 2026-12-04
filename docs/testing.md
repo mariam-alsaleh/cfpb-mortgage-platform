@@ -1,6 +1,6 @@
 # Testing
 
-Run: `make test` (inside Docker) or `pytest -q` (Python 3.11 + Java 17 locally). 43 tests.
+Run: `make test` (inside Docker) or `pytest -q` (Python 3.11 + Java 17 locally). 46 tests.
 
 | Area | Minimum examples required by the brief | Where |
 |---|---|---|
@@ -28,5 +28,9 @@ quarantined with reason `invalid_date_received`. They also show the duplicate is
 | 2 | Duplicate versions with equal ingestion time, source and path were kept in arbitrary order | Review of the dedup rule | `record_hash` added as final deterministic tie-break |
 | 3 | Company "share" was computed against the top 15 companies, overstating shares | Dashboard review | Share now uses the total of the whole selection |
 | 4 | Streamlit's cached DB connection hid the "database unavailable" path in tests | `test_database_unavailable_shows_friendly_error` failed | Tests clear `st.cache_resource` |
+
+| 5 | MinIO image pull failed (`401 UNAUTHORIZED`): official image no longer public | First `make up` on a Mac | Pinned `bitnamilegacy/minio:2025.7.23-debian-12-r5` |
+| 6 | Each MinIO upload took ~30 s and logged a `MissingHeaderBodySeparatorDefect` traceback | Timestamps in the `make sample` log | Drop the `Expect: 100-continue` header; sample run went from ~2 min to ~10 s |
+| 7 | Collector fetched 61,751 API records but only 9,951 were unique: the API ignores `frm` and returned page 1 for every page | Reconciliation of the first real run (`duplicates_removed` = 51,800) and the collector's count warnings | Paginate with `search_after`; count unique IDs; fail the run if a window is incomplete (regression tests added) |
 
 Add further defects here as the team finds them (date, test, fix, commit/PR link).

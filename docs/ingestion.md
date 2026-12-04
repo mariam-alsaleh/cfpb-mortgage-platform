@@ -21,7 +21,7 @@ Endpoint: `https://www.consumerfinance.gov/data-research/consumer-complaints/sea
 |---|---|---|
 | `product` | `Mortgage` | scope |
 | `date_received_min` / `date_received_max` | window bounds (inclusive) | bounded requests |
-| `size` / `frm` | page size (100) / offset | pagination |
+| `size` / `frm` / `search_after` | page size (100) / offset / cursor `<sort value>_<complaint id>` of the previous page's last record | pagination |
 | `sort` | `created_date_asc` | stable page order |
 | `no_aggs` | `true` | smaller responses |
 
@@ -32,7 +32,11 @@ not send it.
 ### Behaviour
 
 * **Windows:** `[start, end]` is split into `API_WINDOW_DAYS` windows. A window over
-  `API_MAX_RESULT_WINDOW` (10,000) results is split in half recursively. Offset paging cannot go further.
+  `API_MAX_RESULT_WINDOW` (10,000) results is split in half recursively.
+* **Pagination:** the live API ignores `frm` on its own and keeps returning page 1, so every next page
+  is requested with `search_after` (the `sort` values of the previous page's last hit, joined by `_`).
+  Records are counted by unique Complaint ID. If a window ends with fewer unique records than the API
+  reports, the run fails and the high-water mark does not move.
 * **Raw first:** each page body is written to
   `raw/cfpb/api/ingest_date=…/run_id=…/window=<from>_<to>/response_<page>.json` before it is parsed.
 * **Failures:** timeouts, connection errors, HTTP 429/5xx are retried with exponential backoff
