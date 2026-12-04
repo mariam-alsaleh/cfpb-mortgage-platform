@@ -120,7 +120,10 @@ def api_response(records: list[dict], total: int | None = None) -> dict:
             "date_received": f"{r['Date received']}T14:05:00.000Z",
             "date_sent_to_company": f"{r['Date sent to company']}T16:30:00.000Z",
         }
-        hits.append({"_index": "complaint-public-v1", "_id": r["Complaint ID"], "_score": None, "_source": src})
+        ms = int(datetime.fromisoformat(f"{r['Date received']}T14:05:00+00:00").timestamp() * 1000) \
+            if r["Date received"][:4].isdigit() else 0
+        hits.append({"_index": "complaint-public-v1", "_id": r["Complaint ID"], "_score": None, "_source": src,
+                     "sort": [ms, r["Complaint ID"]]})
     return {"took": 5, "timed_out": False,
             "hits": {"total": {"value": len(records) if total is None else total, "relation": "eq"},
                      "max_score": None, "hits": hits},

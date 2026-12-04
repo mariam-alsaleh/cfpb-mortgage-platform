@@ -11,11 +11,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import shutil
 from pathlib import Path
 from typing import Iterable
 
 from config.settings import Settings, get_settings
+
+# urllib3 logs a harmless "MissingHeaderBodySeparatorDefect" warning (with a traceback)
+# when it parses some MinIO responses to uploads. The request itself succeeds (HTTP 200),
+# so we hide this specific noise and keep real errors visible.
+logging.getLogger("urllib3.connection").setLevel(logging.ERROR)
 
 
 def sha256_file(path: str | Path, chunk_size: int = 1024 * 1024) -> str:
@@ -113,6 +119,11 @@ class LocalStore(BaseStore):
         return self._path(key)
 
 
+def _drop_expect_header(request, **kwargs):
+    if "Expect" in request.headers:
+        del request.headers["Expect"]
+
+
 class S3Store(BaseStore):
     def __init__(self, settings: Settings):
         import boto3
@@ -127,6 +138,11 @@ class S3Store(BaseStore):
             region_name="us-east-1",
             config=Config(signature_version="s3v4", retries={"max_attempts": 5, "mode": "standard"}),
         )
+        # boto3 sends "Expect: 100-continue" when uploading from a file. With the MinIO
+        # build we run, the interim "100 Continue" reply confuses urllib3: every upload
+        # then waits ~30 s and logs a MissingHeaderBodySeparatorDefect traceback, although
+        # MinIO stored the object (HTTP 200). Dropping the header removes the delay.
+        self.client.meta.events.register("before-send.s3", _drop_expect_header)
         self._ensure_bucket()
 
     def _ensure_bucket(self) -> None:

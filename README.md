@@ -169,7 +169,7 @@ Without `make`, use `docker compose run --rm pipeline python -m <module>`, for e
 * The `scheduler` service runs `collect → process → load` every `SCHEDULE_HOURS` (default 24). Set
   `SCHEDULER_RUN_ON_START=true` in `.env` to run immediately on start-up.
 * **Date field:** `date_received`. Windows are `API_WINDOW_DAYS` long (inclusive bounds). Pages are
-  fetched with `size` + `frm`, sorted by `created_date_asc`. A window with more than 10,000 results is
+  fetched with `size` + `search_after` (cursor from the previous page), sorted by `created_date_asc`. A window with more than 10,000 results is
   split in half (Elasticsearch offset limit).
 * **High-water mark:** `state/api_high_water_mark.json` holds the last fully collected day. It is
   advanced only when every window in the run succeeded.
@@ -231,7 +231,7 @@ make test                     # or: pytest -q   (needs Java 17 locally)
 
 | Area | File | Examples |
 |---|---|---|
-| Collector | `tests/test_collector.py` | known window, pagination, timeout + 503 retry, HTTP failure keeps high-water mark, empty response, repeated request, window split |
+| Collector | `tests/test_collector.py` | known window, search_after pagination, incomplete window fails, timeout + 503 retry, HTTP failure keeps high-water mark, empty response, repeated request, window split |
 | Spark transformation | `tests/test_spark_transform.py` | invalid/future dates, date formats, missing tokens, domain filter, historical labels, duplicate IDs, intervals |
 | Data quality | `tests/test_quality.py` | known bad records detected, duplicate IDs fail the gate, reconciliation, not-applicable sub-issues, freshness |
 | MongoDB | `tests/test_mongo.py` | idempotent upserts, unique index, aggregate correctness, filters, company/sub-issue queries |
@@ -266,10 +266,9 @@ evidence. Defects found and corrected: [docs/testing.md](docs/testing.md).
 * **API slow or failing during a demo:** use `make replay` on already collected raw responses.
 * **Port already in use (8501/9000/9001/27017):** stop the other program or change the left side of the
   port mapping in `docker-compose.yml`.
-* **MinIO image:** `minio/minio` is no longer on Docker Hub, so the compose file pulls
-  `quay.io/minio/minio:latest`. After the first successful pull, pin it for reproducibility:
-  `docker image inspect quay.io/minio/minio:latest --format '{{index .RepoDigests 0}}'`, then put that
-  digest in `docker-compose.yml`.
+* **MinIO image:** the official `minio/minio` image is no longer on Docker Hub and `quay.io/minio/minio`
+  now returns 401 Unauthorized, so the compose file uses `bitnamilegacy/minio:2025.7.23-debian-12-r5`
+  (multi-arch, pinned).
 * **Apple Silicon:** all images are multi-arch. If a build fails, run `docker compose build --no-cache`.
 
 ---
